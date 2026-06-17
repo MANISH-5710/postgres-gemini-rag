@@ -1,0 +1,4 @@
+google-genai
+pgvector
+python-dotenv
+psycopg2-binary

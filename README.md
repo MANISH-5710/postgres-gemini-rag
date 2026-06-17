@@ -1,82 +1,88 @@
-# PostgreSQL (pgvector) RAG Pipeline with Gemini
+# PostgreSQL pgvector RAG Pipeline with Gemini
 
-A robust Retrieval-Augmented Generation (RAG) pipeline that uses **PostgreSQL** as a vector database to store document knowledge and **Gemini** to embed and answer queries. 
-
-Unlike memory-based vector stores, this setup persists your knowledge chunks directly into PostgreSQL, making it scalable for production-like environments.
+A small Retrieval-Augmented Generation (RAG) example that stores document chunks in PostgreSQL with `pgvector`, embeds text with Gemini, and answers questions using the closest matching chunk as context.
 
 ## Features
 
-* **Persistent Vector Storage:** Utilizes PostgreSQL with the `pgvector` extension to handle vector similarity searches.
-* **Dimensionality Reduction:** Cleanly truncates Gemini embeddings to 768 dimensions using `EmbedContentConfig` to optimize storage and performance.
-* **Cosine Distance Matching:** Uses the `pgvector` cosine operator (`<=>`) to reliably find the best matching context for any user query.
-* **Context-Bound Answers:** Feeds the exact retrieved database matching text to `gemini-2.5-flash` to eliminate AI hallucinations.
+* Persistent vector storage in PostgreSQL.
+* Gemini embeddings reduced to 768 dimensions with `EmbedContentConfig`.
+* Cosine-distance retrieval with the pgvector `<=>` operator.
+* Context-bound answers from `gemini-2.5-flash`.
+* Idempotent seed data insertion by replacing chunks with the same title.
 
 ## Prerequisites
 
-Before running the scripts, make sure you have:
 * Python 3.8+
-* A running **PostgreSQL** instance with the `pgvector` extension installed.
-* A valid **Google Gemini API Key**.
+* PostgreSQL with the `pgvector` extension available
+* A Gemini API key
 
-### PostgreSQL Database Setup
-Log into your PostgreSQL instance (via `psql` or pgAdmin) and run the following queries to enable the vector extension and create your table:
+## Installation
+
+Create and activate a virtual environment, then install dependencies:
+
+```bash
+pip install -r requirements.txt
+```
+
+Copy `.env.example` to `.env` or set these environment variables in your shell:
+
+```bash
+GEMINI_API_KEY=your-gemini-api-key
+POSTGRES_DB=mydb
+POSTGRES_USER=postgres
+POSTGRES_PASSWORD=your-postgres-password
+POSTGRES_HOST=localhost
+POSTGRES_PORT=5432
+```
+
+## Database Setup
+
+The ingestion script creates the extension and table if they do not exist:
 
 ```sql
--- 1. Enable the pgvector extension
 CREATE EXTENSION IF NOT EXISTS vector;
 
--- 2. Create a table tailored for 768-dimension Gemini embeddings
-CREATE TABLE document_chunks (
+CREATE TABLE IF NOT EXISTS document_chunks (
     id SERIAL PRIMARY KEY,
-    title VARCHAR(255),
-    content TEXT,
-    embedding VECTOR(768)
+    title VARCHAR(255) NOT NULL,
+    content TEXT NOT NULL,
+    embedding VECTOR(768) NOT NULL
 );
+```
 
+## Usage
 
+Seed the database:
 
-Installation
-Make sure your Python virtual environment (.venv-1) is activated.
-
-Install the necessary libraries:
-
-Bash
-pip install psycopg2-binary google-genai
-Setup & Configuration
-API Key Setup: Update the GEMINI_API_KEY placeholder variable in both scripts with your actual Gemini API key.
-
-Database Credentials: Modify the psycopg2.connect() parameters (dbname, user, password, host, port) to match your local PostgreSQL configuration.
-
-How to Use
-The pipeline operates in two distinct phases:
-
-Phase 1: Ingestion (Seeding the Database)
-Run the script to generate embeddings for your knowledge base and save them into PostgreSQL:
-
-Bash
+```bash
 python insert_knowledge.py
-Expected Output:
+```
 
-Plaintext
-Successfully added: Office WiFi
-Successfully added: Leave Policy
-Successfully added: Cafeteria Hours
-Phase 2: Querying (Running the RAG Pipeline)
-Run the main script to ask questions against your database. The script converts your question into a vector, queries PostgreSQL for the nearest text block using cosine distance, and passes it to Gemini for a grounded answer.
+Expected output:
 
-Bash
+```text
+Upserted: Office WiFi
+Upserted: Leave Policy
+Upserted: Cafeteria Hours
+```
+
+Run the RAG query:
+
+```bash
 python ragpost.py
-Expected Output:
+```
 
-Plaintext
+Expected output:
+
+```text
 User Question: What is the password to log into the visitor internet?
 Retrieved Source: Office WiFi
 Gemini Answer: The visitor WiFi password is "Welcome!2026".
-Architecture Flow
-Document Embedding: Input text is sent to gemini-embedding-001, returning a 768-dimensional array.
+```
 
-SQL Storage: The array is injected directly into a VECTOR(768) typed column.
+## Architecture Flow
 
-Semantic Querying: The user question embedding is evaluated against the database using ORDER BY embedding <=> %s::vector LIMIT 1.
-
-Generation: The text from the closest matching record fills the LLM prompt context slot.
+1. Input text is sent to `gemini-embedding-001`.
+2. The embedding is stored in a `VECTOR(768)` column.
+3. The question embedding is compared with stored embeddings using `ORDER BY embedding <=> %s::vector LIMIT 1`.
+4. The closest chunk is sent to Gemini as the answer context.
